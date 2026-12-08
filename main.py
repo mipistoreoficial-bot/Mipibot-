@@ -1,5 +1,5 @@
 import discord
-from discord.ext import commands
+from discord.ext import commands, tasks
 import asyncio, json, os, traceback, random
 from datetime import datetime, timedelta
 import spotipy
@@ -29,6 +29,10 @@ WELCOME_CHANNEL_ID = 1577133772325781554
 TICKET_CATEGORY_ID = 1577220968865079338
 STATUS_SHOP_CHANNEL_ID = 1577218560084934740
 OPERATIONAL_CHANNEL_ID = 1577218742008418365
+TOP_SULTAN_CHANNEL_ID = 1577220129840955422
+TOP_SULTAN_MSG_FILE = "topsultan_msg.json"
+STATUS_MSG_FILE = "status_msg.json"
+OPERATIONAL_MSG_FILE = "operational_msg.json"
 BANNER_MIPI = "https://raw.githubusercontent.com/mipistore/mipi-music-bot/main/IMG_7920.jpeg"
 def is_admin_ctx(ctx):
     user = getattr(ctx, "author", None) or getattr(ctx, "user", None)
@@ -59,6 +63,7 @@ ORDER_FILE = "orders.json"
 BLACKLIST_FILE = "blacklist.json"
 WARN_FILE = "warn.json"
 GIVE_FILE = "giveaway.json"
+SALDO_FILE = "saldo.json"
 def log_error(t, e):
     print(f"ERROR {t} {e}"); traceback.print_exc()
 def now_str(): return datetime.now().strftime("%m/%d/%y %H:%M")
@@ -161,6 +166,29 @@ def add_xp(uid, amount):
 def get_coins(uid): return get_level_data(uid).get("coins", 0)
 def add_coins(uid, n):
     d = get_level_data(uid); d["coins"] = d.get("coins", 0) + n; save_level_data(uid, d); return d["coins"]
+# ===== SALDO SYSTEM =====
+def get_saldo(uid):
+    d = jload(SALDO_FILE, {})
+    return int(d.get(str(uid), {}).get("saldo", 0))
+def get_saldo_data(uid):
+    d = jload(SALDO_FILE, {})
+    return d.get(str(uid), {"saldo": 0, "total_topup": 0, "total_spent": 0})
+def add_saldo(uid, n):
+    d = jload(SALDO_FILE, {})
+    cur = d.get(str(uid), {"saldo": 0, "total_topup": 0, "total_spent": 0})
+    cur["saldo"] = int(cur.get("saldo", 0)) + int(n)
+    cur["total_topup"] = int(cur.get("total_topup", 0)) + int(n)
+    d[str(uid)] = cur; jsave(SALDO_FILE, d); return cur["saldo"]
+def remove_saldo(uid, n):
+    d = jload(SALDO_FILE, {})
+    cur = d.get(str(uid), {"saldo": 0, "total_topup": 0, "total_spent": 0})
+    cur["saldo"] = max(0, int(cur.get("saldo", 0)) - int(n))
+    cur["total_spent"] = int(cur.get("total_spent", 0)) + int(n)
+    d[str(uid)] = cur; jsave(SALDO_FILE, d); return cur["saldo"]
+def set_saldo(uid, n):
+    d = jload(SALDO_FILE, {})
+    cur = d.get(str(uid), {"saldo": 0, "total_topup": 0, "total_spent": 0})
+    cur["saldo"] = int(n); d[str(uid)] = cur; jsave(SALDO_FILE, d); return cur["saldo"]
 def get_afk(uid): return jload(AFK_FILE, {}).get(str(uid))
 def set_afk(uid, reason):
     d = jload(AFK_FILE, {}); d[str(uid)] = {"reason": reason, "time": now_str()}; jsave(AFK_FILE, d)
@@ -237,7 +265,7 @@ def make_welcome_embed(member):
     if CFG("banner"): e.set_image(url=CFG("banner"))
     e.set_footer(text=f"{CFG('shop_name')} - Member ke-{member.guild.member_count}"); return e
 def make_topsultan_embed():
-    level_data = jload(LEVEL_FILE, {}); orders = jload(ORDER_FILE, [])
+    level_data = jload(LEVEL_FILE, {}); orders = jload(ORDER_FILE, []); saldo_data = jload(SALDO_FILE, {})
     totals2 = {}
     for uid, d in level_data.items():
         if int(d.get("total_spent", 0)) > 0: totals2[str(uid)] = int(d.get("total_spent", 0))
@@ -255,12 +283,30 @@ def make_topsultan_embed():
         for idx, (uid, tot) in enumerate(sorted_sultan):
             medal = medals[idx] if idx < len(medals) else f"{idx+1}."
             title = "👑 LEGEND" if tot >= 5000000 else "👑 SULTAN" if tot >= 1000000 else "💎 VIP" if tot >= 500000 else "⭐ MEMBER"
-            lines.append(f"{medal} <@{uid}> - **Rp {tot:,}** - {title}".replace(",", "."))
+            saldo = int(saldo_data.get(str(uid), {}).get("saldo", 0))
+            lines.append(f"{medal} <@{uid}> - **Rp {tot:,}** - {title} | 💰 Saldo: Rp {saldo:,}".replace(",", "."))
         desc = "━━━━━━━━━━━━━━━━━━━━\n\n" + "\n".join(lines) + "\n\n"
     desc += f"📊 **TOTAL ALL TIME**\n💰 **Rp {total_all:,}**\n🧾 **{total_tx} Transaksi • 👥 {len(totals)} Sultan**\n\n⭐ **LEVEL**\n🔥 LEGEND - 5jt+\n👑 SULTAN - 1jt+\n\n━━━━━━━━━━━━━━━━━━━━".replace(",", ".")
-    e = discord.Embed(title="👑 TOP SULTAN • HALL OF FAME", description=f"✦ **{CFG('shop_name')} — LEGENDARY BUYERS** ✦\n*Tidak pernah reset.*\n\n{desc}", color=GOLD)
+    e = discord.Embed(title="👑 TOP SULTAN • HALL OF FAME", description=f"✦ **{CFG('shop_name')} — LEGENDARY BUYERS** ✦\n*Auto Update - Tidak pernah reset.*\n\n{desc}", color=GOLD)
     if CFG("banner"): e.set_image(url=CFG("banner"))
-    e.set_footer(text=f"{CFG('shop_name')} • Top Sultan • All Time | {datetime.now().strftime('%m/%d/%y, %I:%M %p')}"); return e
+    e.set_footer(text=f"{CFG('shop_name')} • Top Sultan • Auto Update | {datetime.now().strftime('%m/%d/%y, %I:%M %p')}"); return e
+async def update_topsultan_message():
+    try:
+        ch = bot.get_channel(TOP_SULTAN_CHANNEL_ID)
+        if ch is None:
+            try: ch = await bot.fetch_channel(TOP_SULTAN_CHANNEL_ID)
+            except: return
+        embed = make_topsultan_embed()
+        data = jload(TOP_SULTAN_MSG_FILE, {})
+        msg_id = data.get("msg_id")
+        if msg_id:
+            try:
+                msg = await ch.fetch_message(msg_id)
+                await msg.edit(embed=embed); return
+            except: pass
+        msg = await ch.send(embed=embed)
+        jsave(TOP_SULTAN_MSG_FILE, {"msg_id": msg.id})
+    except Exception as e: log_error("UPDATE_TOPSULTAN", e)
 def make_shop_status_embed():
     c = load_cfg(); is_open = c.get("shop_status", "open") == "open"
     if is_open:
@@ -289,14 +335,34 @@ async def send_status_to_both():
         if ch1 is None:
             try: ch1 = await bot.fetch_channel(STATUS_SHOP_CHANNEL_ID)
             except: ch1 = None
-        if ch1: await ch1.send(embed=make_shop_status_embed())
+        if ch1:
+            embed = make_shop_status_embed()
+            data = jload(STATUS_MSG_FILE, {}); msg_id = data.get("msg_id"); updated = False
+            if msg_id:
+                try:
+                    msg = await ch1.fetch_message(msg_id)
+                    await msg.edit(embed=embed, view=ShopOpenCloseView()); updated = True
+                except: pass
+            if not updated:
+                msg = await ch1.send(embed=embed, view=ShopOpenCloseView())
+                jsave(STATUS_MSG_FILE, {"msg_id": msg.id})
     except Exception as e: log_error("SEND_STATUS", e)
     try:
         ch2 = bot.get_channel(OPERATIONAL_CHANNEL_ID)
         if ch2 is None:
             try: ch2 = await bot.fetch_channel(OPERATIONAL_CHANNEL_ID)
             except: ch2 = None
-        if ch2: await ch2.send(embed=make_operational_embed())
+        if ch2:
+            embed2 = make_operational_embed()
+            data2 = jload(OPERATIONAL_MSG_FILE, {}); msg_id2 = data2.get("msg_id"); updated2 = False
+            if msg_id2:
+                try:
+                    msg2 = await ch2.fetch_message(msg_id2)
+                    await msg2.edit(embed=embed2); updated2 = True
+                except: pass
+            if not updated2:
+                msg2 = await ch2.send(embed=embed2)
+                jsave(OPERATIONAL_MSG_FILE, {"msg_id": msg2.id})
     except Exception as e: log_error("SEND_OPERATIONAL", e)
 def make_order_embed(): return discord.Embed(title=f"🛒 CARA ORDER - {CFG('shop_name')}", description="1. Buka Tiket\nKlik tombol Buka Tiket / ketik !ticket\n\n2. Isi Form\nIsi produk + jumlah yang mau dibeli\n\n3. Bayar\nKetik !pay buat liat pembayaran, TF, kirim bukti di tiket!\n\n4. Tunggu Diproses\nAdmin langsung proses!", color=PINK)
 def make_pay_embed():
@@ -312,14 +378,20 @@ def make_stock_embed():
 def make_promo_embed():
     promos = load_promo(); txt = "\n".join([f"🎉 {p['code']} - Diskon {p['disc']} persen - {p['desc']}" for p in promos])
     return discord.Embed(title=f"🎉 PROMO - {CFG('shop_name')}", description=txt, color=GOLD)
-def make_help_embed(): return discord.Embed(title=f"❓ HELP - {CFG('shop_name')}", description="BELANJA:\n!pricelist !pay !stock !promo !order !ticket !status\n\nMUSIK SPOTIFY:\n!play !skip !stop !queue !join\n\nLAINNYA:\n!daily !profile !info !ping !help\n\nADMIN:\n!panel !open !close !setjam !addstock !addpromo !warn !blacklist !clear !topsultan !addsultan", color=PINK)
+def make_help_embed(): return discord.Embed(title=f"❓ HELP - {CFG('shop_name')}", description="BELANJA:\n!pricelist !pay !stock !promo !order !ticket !status !saldo\n\nMUSIK SPOTIFY:\n!play !skip !stop !queue !join\n\nLAINNYA:\n!daily !profile !info !ping !help\n\nADMIN:\n!panel !open !close !setjam !addstock !addpromo !warn !blacklist !clear !topsultan !addsultan !addsaldo !kurangisaldo", color=PINK)
 def make_info_embed(guild): return discord.Embed(title=f"ℹ️ INFO SERVER - {guild.name}", description=f"Member: {guild.member_count}\nDibuat: {guild.created_at.strftime('%d/%m/%Y')}\nOwner: {guild.owner}\nToko: {CFG('shop_name')}\nTotal Tiket: {cnt(TICKET_FILE)}\nTotal Vouch: {cnt(VOUCH_FILE)}", color=BLUE)
 def make_profile_embed(user):
-    d = get_level_data(user.id)
-    e = discord.Embed(title=f"👤 PROFILE - {user.display_name}", description=f"Level: {d['level']}\nXP: {d['xp']} / {d['level']*100}\nCoins: {d['coins']}\nOrders: {d.get('orders', 0)}\nTotal Belanja: Rp {d.get('total_spent', 0):,}\nWarns: {len(get_warns(user.id))}".replace(",", "."), color=PURPLE)
+    d = get_level_data(user.id); s = get_saldo_data(user.id)
+    e = discord.Embed(title=f"👤 PROFILE - {user.display_name}", description=f"Level: {d['level']}\nXP: {d['xp']} / {d['level']*100}\nCoins: {d['coins']}\n💰 Saldo: Rp {s.get('saldo',0):,}\nOrders: {d.get('orders', 0)}\nTotal Belanja: Rp {d.get('total_spent', 0):,}\nWarns: {len(get_warns(user.id))}".replace(",", "."), color=PURPLE)
     try: e.set_thumbnail(url=user.display_avatar.url)
     except: pass
     return e
+def make_saldo_embed(user):
+    s = get_saldo_data(user.id)
+    e = discord.Embed(title=f"💰 SALDO - {user.display_name}", description=f"━━━━━━━━━━━━━━━━━━━━\n\n💰 **Saldo Sekarang:** Rp {s.get('saldo',0):,}\n📥 **Total Topup:** Rp {s.get('total_topup',0):,}\n📤 **Total Terpakai:** Rp {s.get('total_spent',0):,}\n\n━━━━━━━━━━━━━━━━━━━━".replace(",", "."), color=GOLD)
+    try: e.set_thumbnail(url=user.display_avatar.url)
+    except: pass
+    e.set_footer(text=f"{CFG('shop_name')} • Saldo bisa dipake buat order!"); return e
 @bot.event
 async def on_command_error(ctx, error):
     if isinstance(error, commands.CommandNotFound): return
@@ -480,6 +552,7 @@ async def send_reputation_and_close(channel, closer, attachments, link_foto=""):
         await send_dm_review(data['user'], rep_num, data.get("rep_produk", data['jenis']), data.get("rep_nominal", "0"))
         add_order(data['user'], data.get("rep_produk", data['jenis']), parse_rp(data.get("rep_nominal", "0")))
         d = get_level_data(data['user']); d["orders"] = d.get("orders", 0) + 1; d["total_spent"] = d.get("total_spent", 0) + parse_rp(data.get("rep_nominal", "0")); save_level_data(data['user'], d); add_coins(data['user'], 100)
+        await update_topsultan_message()
         now = datetime.now(); dur = now - data["created"]; jam = int(dur.total_seconds() // 3600); menit = int((dur.total_seconds() % 3600) // 60)
         log_ch = bot.get_channel(LOG_CHANNEL_ID)
         if log_ch is None:
@@ -541,6 +614,67 @@ class TicketControlView(discord.ui.View):
             if not is_admin_ctx(i): return await i.response.send_message("Admin only!", ephemeral=True)
             await i.response.send_modal(DoneModal())
         except Exception as e: log_error("DONE_BTN", e)
+class ShopOpenCloseView(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None)
+    @discord.ui.button(label="🟢 BUKA TOKO", style=discord.ButtonStyle.success, custom_id="shop_open_btn")
+    async def open_btn(self, i, b):
+        if not is_admin_ctx(i): return await i.response.send_message("Admin only!", ephemeral=True)
+        c = load_cfg(); c["shop_status"] = "open"; c["status_reason"] = ""; save_cfg(c)
+        await i.response.send_message("🟢 Toko DIBUKA! Status auto ke-update!", ephemeral=True)
+        await send_status_to_both(); await update_topsultan_message()
+    @discord.ui.button(label="🔴 TUTUP TOKO", style=discord.ButtonStyle.danger, custom_id="shop_close_btn")
+    async def close_btn(self, i, b):
+        if not is_admin_ctx(i): return await i.response.send_message("Admin only!", ephemeral=True)
+        await i.response.send_modal(CloseShopModal())
+class CloseShopModal(discord.ui.Modal, title="Tutup Toko"):
+    alasan = discord.ui.TextInput(label="Alasan Tutup (boleh kosong)", placeholder="Contoh: Admin istirahat, buka besok jam 8", required=False)
+    async def on_submit(self, i):
+        c = load_cfg(); c["shop_status"] = "closed"; c["status_reason"] = self.alasan.value; save_cfg(c)
+        await i.response.send_message(f"🔴 Toko DITUTUP! Alasan: {self.alasan.value or '-'}", ephemeral=True)
+        await send_status_to_both()
+class SaldoView(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None)
+    @discord.ui.button(label="➕ Tambah Saldo", style=discord.ButtonStyle.success, emoji="💰", custom_id="saldo_add_btn")
+    async def add_btn(self, i, b):
+        if not is_admin_ctx(i): return await i.response.send_message("Admin only!", ephemeral=True)
+        await i.response.send_modal(AddSaldoModal())
+    @discord.ui.button(label="➖ Kurangi Saldo", style=discord.ButtonStyle.danger, emoji="💸", custom_id="saldo_min_btn")
+    async def min_btn(self, i, b):
+        if not is_admin_ctx(i): return await i.response.send_message("Admin only!", ephemeral=True)
+        await i.response.send_modal(RemoveSaldoModal())
+    @discord.ui.button(label="🔍 Cek Saldo", style=discord.ButtonStyle.primary, emoji="🔍", custom_id="saldo_cek_btn")
+    async def cek_btn(self, i, b):
+        await i.response.send_modal(CekSaldoModal())
+class AddSaldoModal(discord.ui.Modal, title="Tambah Saldo"):
+    uid = discord.ui.TextInput(label="ID User / Mention", placeholder="123456789012345678", required=True)
+    jumlah = discord.ui.TextInput(label="Jumlah Saldo", placeholder="Contoh: 100000", required=True)
+    alasan = discord.ui.TextInput(label="Alasan / Catatan", placeholder="Topup / Bonus / Refund", required=False)
+    async def on_submit(self, i):
+        try:
+            uid_clean = self.uid.value.replace("<@", "").replace(">", "").replace("!", "").strip()
+            uid = int(uid_clean); total = add_saldo(uid, int(self.jumlah.value))
+            await i.response.send_message(f"✅ Saldo <@{uid}> ditambah Rp {int(self.jumlah.value):,}! Saldo sekarang Rp {total:,}! Alasan: {self.alasan.value or '-'}".replace(",", "."), ephemeral=False)
+            await update_topsultan_message()
+        except Exception as e: log_error("ADD_SALDO", e); await i.response.send_message("Gagal! Cek ID / jumlahnya!", ephemeral=True)
+class RemoveSaldoModal(discord.ui.Modal, title="Kurangi Saldo"):
+    uid = discord.ui.TextInput(label="ID User / Mention", placeholder="123456789012345678", required=True)
+    jumlah = discord.ui.TextInput(label="Jumlah Yang Dikurangi", placeholder="Contoh: 50000", required=True)
+    alasan = discord.ui.TextInput(label="Alasan / Catatan", placeholder="Belanja / Potong saldo", required=False)
+    async def on_submit(self, i):
+        try:
+            uid_clean = self.uid.value.replace("<@", "").replace(">", "").replace("!", "").strip()
+            uid = int(uid_clean); total = remove_saldo(uid, int(self.jumlah.value))
+            await i.response.send_message(f"✅ Saldo <@{uid}> dikurangi Rp {int(self.jumlah.value):,}! Sisa saldo Rp {total:,}! Alasan: {self.alasan.value or '-'}".replace(",", "."), ephemeral=False)
+            await update_topsultan_message()
+        except Exception as e: log_error("MIN_SALDO", e); await i.response.send_message("Gagal! Cek ID / jumlahnya!", ephemeral=True)
+class CekSaldoModal(discord.ui.Modal, title="Cek Saldo"):
+    uid = discord.ui.TextInput(label="ID User (kosongin = saldo kamu)", placeholder="123456789012345678", required=False)
+    async def on_submit(self, i):
+        try:
+            uid = int(self.uid.value.replace("<@", "").replace(">", "").replace("!", "").strip()) if self.uid.value.strip() else i.user.id
+            user = bot.get_user(uid) or await bot.fetch_user(uid)
+            await i.response.send_message(embed=make_saldo_embed(user), ephemeral=True)
+        except: await i.response.send_message("User gak ketemu!", ephemeral=True)
 async def create_ticket_new(i, jenis, jumlah, catatan):
     try:
         if is_blacklisted(i.user.id): return await i.response.send_message("Kamu di blacklist!", ephemeral=True)
@@ -648,7 +782,7 @@ class MegaPanelView(discord.ui.View):
     @discord.ui.button(label="Kirim Cara Order", style=discord.ButtonStyle.success, emoji="🛒", custom_id="mega_kirim_order")
     async def b30(self, i, b): await i.response.send_message("Cara order dikirim!", ephemeral=True); await i.channel.send(embed=make_order_embed(), view=WelcomeView())
     @discord.ui.button(label="Kirim Top Sultan", style=discord.ButtonStyle.success, emoji="👑", custom_id="mega_kirim_sultan")
-    async def b33(self, i, b): await i.response.send_message("Top Sultan dikirim!", ephemeral=True); await i.channel.send(embed=make_topsultan_embed())
+    async def b33(self, i, b): await i.response.send_message("Top Sultan dikirim!", ephemeral=True); await update_topsultan_message()
     @discord.ui.button(label="Kirim Status Shop", style=discord.ButtonStyle.success, emoji="🟢", custom_id="mega_kirim_status")
     async def b40(self, i, b): await i.response.send_message("Status dikirim!", ephemeral=True); await send_status_to_both()
     @discord.ui.button(label="Tambah Stock", style=discord.ButtonStyle.primary, emoji="📦", custom_id="mega_addstock")
@@ -658,6 +792,12 @@ class MegaPanelView(discord.ui.View):
     @discord.ui.button(label="Maintenance ON/OFF", style=discord.ButtonStyle.danger, emoji="🛠️", custom_id="mega_maint")
     async def b34(self, i, b):
         c = load_cfg(); c["maintenance"] = not c.get("maintenance", False); save_cfg(c); await i.response.send_message(f"Maintenance: {'ON' if c['maintenance'] else 'OFF'}", ephemeral=True)
+    @discord.ui.button(label="➕ Add Saldo", style=discord.ButtonStyle.success, emoji="💰", custom_id="mega_addsaldo")
+    async def b_addsaldo(self, i, b): await i.response.send_modal(AddSaldoModal())
+    @discord.ui.button(label="➖ Kurangi Saldo", style=discord.ButtonStyle.danger, emoji="💸", custom_id="mega_minsaldo")
+    async def b_minsaldo(self, i, b): await i.response.send_modal(RemoveSaldoModal())
+    @discord.ui.button(label="💰 Panel Saldo", style=discord.ButtonStyle.primary, emoji="💰", custom_id="mega_panel_saldo")
+    async def b_panelsaldo(self, i, b): await i.response.send_message(embed=discord.Embed(title="💰 PANEL SALDO - MIPI STORE", description="Kelola saldo member di sini!\n\n➕ Tambah Saldo = buat topup / bonus\n➖ Kurangi Saldo = buat potong pas belanja\n🔍 Cek Saldo = liat saldo member", color=GOLD), view=SaldoView(), ephemeral=True)
     @discord.ui.button(label="NEXT HALAMAN 2 >>", style=discord.ButtonStyle.success, emoji="➡️", custom_id="mega_next")
     async def bnext(self, i, b): await i.response.edit_message(embed=make_mega_panel_embed(), view=MegaPanelView2())
 class MegaPanelView2(discord.ui.View):
@@ -701,7 +841,7 @@ class EditHargaModal(discord.ui.Modal, title="Edit Harga"):
                 d[k]["items"] = "\n".join([f"{self.nama.value} - {self.harga.value}" if self.nama.value.lower() in l.lower() else l for l in d[k].get("items", "").split("\n")]); save_pl(d); await i.response.send_message(f"{self.nama.value} di {k} jadi {self.harga.value}!", ephemeral=True)
             else: await i.response.send_message("Kategori gak ketemu!", ephemeral=True)
         except Exception as e: log_error("EDIT_HARGA", e)
-          class TambahJualanModal(discord.ui.Modal, title="Tambah Jualan"):
+class TambahJualanModal(discord.ui.Modal, title="Tambah Jualan"):
     kategori = discord.ui.TextInput(label="Kategori", placeholder="vilog / send / dll", required=True)
     nama = discord.ui.TextInput(label="Nama Barang", placeholder="Contoh: 2000 Robux", required=True)
     harga = discord.ui.TextInput(label="Harga", placeholder="Contoh: Rp 260.000", required=True)
@@ -848,7 +988,7 @@ async def ticket_prefix(ctx):
     except Exception as e: log_error("TICKET_PREFIX", e)
 @bot.command(name="topsultan")
 async def topsultan_prefix(ctx):
-    try: await ctx.send(embed=make_topsultan_embed()); await safe_delete(ctx.message)
+    try: await update_topsultan_message(); await ctx.send("✅ Top Sultan udah di-update!", delete_after=5); await safe_delete(ctx.message)
     except Exception as e: log_error("TOPSULTAN", e)
 @bot.command(name="addsultan")
 async def addsultan_prefix(ctx, user: discord.Member = None, total: int = 0):
@@ -857,13 +997,69 @@ async def addsultan_prefix(ctx, user: discord.Member = None, total: int = 0):
         if not user or total <= 0: return await ctx.send("Cara: !addsultan @user 1000000")
         d = get_level_data(user.id); d["total_spent"] = d.get("total_spent", 0) + total; d["orders"] = d.get("orders", 0) + 1; save_level_data(user.id, d)
         add_order(user.id, "Manual - Sultan", total)
-        await ctx.send(f"✅ {user.mention} ditambah Rp {total:,} ke Top Sultan! Total sekarang Rp {d['total_spent']:,}!".replace(",", "."))
-        await ctx.send(embed=make_topsultan_embed())
+        await ctx.send(f"✅ {user.mention} ditambah Rp {total:,} ke Top Sultan!".replace(",", "."))
+        await update_topsultan_message()
     except Exception as e: log_error("ADDSULTAN", e)
+@bot.command(name="saldo")
+async def saldo_prefix(ctx, user: discord.Member = None):
+    try: u = user or ctx.author; await ctx.send(embed=make_saldo_embed(u))
+    except Exception as e: log_error("SALDO", e)
+@bot.command(name="ceksaldo")
+async def ceksaldo_prefix(ctx, user: discord.Member = None):
+    try: u = user or ctx.author; await ctx.send(embed=make_saldo_embed(u))
+    except Exception as e: log_error("CEKSALDO", e)
+@bot.command(name="addsaldo")
+async def addsaldo_prefix(ctx, user: discord.Member = None, jumlah: int = 0):
+    try:
+        if not is_admin_ctx(ctx): return await ctx.send("Admin only!")
+        if not user or jumlah <= 0: return await ctx.send("Cara: !addsaldo @user 100000")
+        total = add_saldo(user.id, jumlah)
+        await ctx.send(f"✅ Saldo {user.mention} ditambah Rp {jumlah:,}! Saldo sekarang Rp {total:,}!".replace(",", "."))
+        await update_topsultan_message()
+    except Exception as e: log_error("ADDSALDO_CMD", e)
+@bot.command(name="kurangisaldo")
+async def kurangisaldo_prefix(ctx, user: discord.Member = None, jumlah: int = 0):
+    try:
+        if not is_admin_ctx(ctx): return await ctx.send("Admin only!")
+        if not user or jumlah <= 0: return await ctx.send("Cara: !kurangisaldo @user 50000")
+        total = remove_saldo(user.id, jumlah)
+        await ctx.send(f"✅ Saldo {user.mention} dikurangi Rp {jumlah:,}! Sisa saldo Rp {total:,}!".replace(",", "."))
+        await update_topsultan_message()
+    except Exception as e: log_error("KURANGISALDO_CMD", e)
+@bot.command(name="minsaldo")
+async def minsaldo_prefix(ctx, user: discord.Member = None, jumlah: int = 0):
+    try:
+        if not is_admin_ctx(ctx): return await ctx.send("Admin only!")
+        if not user or jumlah <= 0: return await ctx.send("Cara: !minsaldo @user 50000")
+        total = remove_saldo(user.id, jumlah)
+        await ctx.send(f"✅ Saldo {user.mention} dikurangi Rp {jumlah:,}! Sisa saldo Rp {total:,}!".replace(",", "."))
+        await update_topsultan_message()
+    except Exception as e: log_error("MINSALDO_CMD", e)
+@bot.command(name="setsaldo")
+async def setsaldo_prefix(ctx, user: discord.Member = None, jumlah: int = 0):
+    try:
+        if not is_admin_ctx(ctx): return await ctx.send("Admin only!")
+        if not user: return await ctx.send("Cara: !setsaldo @user 100000")
+        total = set_saldo(user.id, jumlah)
+        await ctx.send(f"✅ Saldo {user.mention} di-set jadi Rp {total:,}!".replace(",", "."))
+        await update_topsultan_message()
+    except Exception as e: log_error("SETSALDO_CMD", e)
+@bot.command(name="panelsaldo")
+async def panelsaldo_prefix(ctx):
+    try:
+        if not is_admin_ctx(ctx): return await ctx.send("Admin only!")
+        await ctx.send(embed=discord.Embed(title="💰 PANEL SALDO - MIPI STORE", description="Kelola saldo member di sini!\n\n➕ Tambah Saldo = buat topup / bonus\n➖ Kurangi Saldo = buat potong pas belanja\n🔍 Cek Saldo = liat saldo member", color=GOLD), view=SaldoView())
+    except Exception as e: log_error("PANELSALDO", e)
+@bot.command(name="kirimstatus")
+async def kirimstatus_prefix(ctx):
+    try:
+        if not is_admin_ctx(ctx): return await ctx.send("Admin only!")
+        await send_status_to_both(); await ctx.send("✅ Panel Status + Tombol OPEN/CLOSE udah dikirim!")
+    except Exception as e: log_error("KIRIMSTATUS", e)
 @bot.command(name="status")
 async def status_prefix(ctx):
     try:
-        await send_status_to_both(); await ctx.send(f"✅ Udah dikirim ke <#{STATUS_SHOP_CHANNEL_ID}> + <#{OPERATIONAL_CHANNEL_ID}>!", delete_after=5); await safe_delete(ctx.message)
+        await send_status_to_both(); await ctx.send(f"✅ Udah di-update ke <#{STATUS_SHOP_CHANNEL_ID}> + <#{OPERATIONAL_CHANNEL_ID}>!", delete_after=5); await safe_delete(ctx.message)
     except Exception as e: log_error("STATUS", e)
 @bot.command(name="operational")
 async def operational_prefix(ctx):
@@ -1169,16 +1365,25 @@ async def panel_slash(interaction: discord.Interaction):
     await interaction.response.send_message(embed=make_mega_panel_embed(), view=MegaPanelView())
 @bot.tree.command(name="topsultan", description="Lihat Top Sultan MIPI STORE")
 async def topsultan_slash(interaction: discord.Interaction):
-    await interaction.response.send_message(embed=make_topsultan_embed())
+    await update_topsultan_message()
+    await interaction.response.send_message("✅ Top Sultan udah di-update!", ephemeral=True)
 @bot.tree.command(name="status", description="Lihat Status Shop + Operational Time")
 async def status_slash(interaction: discord.Interaction):
     await interaction.response.send_message("Mengirim ke 2 channel...", ephemeral=True); await send_status_to_both()
+@tasks.loop(minutes=10)
+async def auto_topsultan_loop():
+    await update_topsultan_message()
+    await send_status_to_both()
+@auto_topsultan_loop.before_loop
+async def before_topsultan_loop():
+    await bot.wait_until_ready()
 @bot.event
 async def on_ready():
     global music_vc
     try:
-        bot.add_view(TicketView()); bot.add_view(TicketControlView()); bot.add_view(MegaPanelView()); bot.add_view(MegaPanelView2()); bot.add_view(WelcomeView()); bot.add_view(PricelistFallbackView()); bot.add_view(PayView())
+        bot.add_view(TicketView()); bot.add_view(TicketControlView()); bot.add_view(MegaPanelView()); bot.add_view(MegaPanelView2()); bot.add_view(WelcomeView()); bot.add_view(PricelistFallbackView()); bot.add_view(PayView()); bot.add_view(ShopOpenCloseView()); bot.add_view(SaldoView())
         await bot.tree.sync(); print(f"Bot online sebagai {bot.user}")
+        if not auto_topsultan_loop.is_running(): auto_topsultan_loop.start()
         await asyncio.sleep(2)
         if VOICE_CHANNEL_ID != 0:
             try:
