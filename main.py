@@ -29,7 +29,7 @@ WELCOME_CHANNEL_ID = 1577133772325781554
 TICKET_CATEGORY_ID = 1577220968865079338
 STATUS_SHOP_CHANNEL_ID = 1577218560084934740
 OPERATIONAL_CHANNEL_ID = 1577218742008418365
-TOP_SULTAN_CHANNEL_ID = 1577220129840955422
+TOP_SULTAN_CHANNEL_ID = 1577219956251164722
 TOP_SULTAN_MSG_FILE = "topsultan_msg.json"
 STATUS_MSG_FILE = "status_msg.json"
 OPERATIONAL_MSG_FILE = "operational_msg.json"
@@ -166,7 +166,6 @@ def add_xp(uid, amount):
 def get_coins(uid): return get_level_data(uid).get("coins", 0)
 def add_coins(uid, n):
     d = get_level_data(uid); d["coins"] = d.get("coins", 0) + n; save_level_data(uid, d); return d["coins"]
-# ===== SALDO SYSTEM =====
 def get_saldo(uid):
     d = jload(SALDO_FILE, {})
     return int(d.get(str(uid), {}).get("saldo", 0))
@@ -378,7 +377,7 @@ def make_stock_embed():
 def make_promo_embed():
     promos = load_promo(); txt = "\n".join([f"🎉 {p['code']} - Diskon {p['disc']} persen - {p['desc']}" for p in promos])
     return discord.Embed(title=f"🎉 PROMO - {CFG('shop_name')}", description=txt, color=GOLD)
-def make_help_embed(): return discord.Embed(title=f"❓ HELP - {CFG('shop_name')}", description="BELANJA:\n!pricelist !pay !stock !promo !order !ticket !status !saldo\n\nMUSIK SPOTIFY:\n!play !skip !stop !queue !join\n\nLAINNYA:\n!daily !profile !info !ping !help\n\nADMIN:\n!panel !open !close !setjam !addstock !addpromo !warn !blacklist !clear !topsultan !addsultan !addsaldo !kurangisaldo", color=PINK)
+def make_help_embed(): return discord.Embed(title=f"❓ HELP - {CFG('shop_name')}", description="BELANJA:\n!pricelist !pay !stock !promo !order !ticket !status !saldo\n\nMUSIK SPOTIFY:\n!play !skip !stop !queue !join\n\nLAINNYA:\n!daily !profile !info !ping !help\n\nADMIN:\n!panel !open !close !setjam !addstock !addpromo !warn !blacklist !clear !topsultan !addsultan !addsaldo !kurangisaldo !panelvouch", color=PINK)
 def make_info_embed(guild): return discord.Embed(title=f"ℹ️ INFO SERVER - {guild.name}", description=f"Member: {guild.member_count}\nDibuat: {guild.created_at.strftime('%d/%m/%Y')}\nOwner: {guild.owner}\nToko: {CFG('shop_name')}\nTotal Tiket: {cnt(TICKET_FILE)}\nTotal Vouch: {cnt(VOUCH_FILE)}", color=BLUE)
 def make_profile_embed(user):
     d = get_level_data(user.id); s = get_saldo_data(user.id)
@@ -675,6 +674,33 @@ class CekSaldoModal(discord.ui.Modal, title="Cek Saldo"):
             user = bot.get_user(uid) or await bot.fetch_user(uid)
             await i.response.send_message(embed=make_saldo_embed(user), ephemeral=True)
         except: await i.response.send_message("User gak ketemu!", ephemeral=True)
+class VouchPanelView(discord.ui.View):
+    def __init__(self): super().__init__(timeout=None)
+    @discord.ui.button(label="⭐ Kasih Vouch", style=discord.ButtonStyle.success, emoji="⭐", custom_id="vouch_panel_btn")
+    async def vouch_btn(self, i, b):
+        await i.response.send_modal(VouchSimpleModal())
+class VouchSimpleModal(discord.ui.Modal, title="Kasih Vouch / Review"):
+    produk = discord.ui.TextInput(label="Produk Yang Dibeli", placeholder="Contoh: Payout 1000 Robux", required=True, max_length=100)
+    rating = discord.ui.TextInput(label="Bintang 1-5 (isi angka aja)", placeholder="Contoh: 5", required=True, max_length=1)
+    ulasan = discord.ui.TextInput(label="Ulasan Kamu", placeholder="Contoh: Fast banget, admin ramah, aman!", required=True, style=discord.TextStyle.paragraph, max_length=200)
+    async def on_submit(self, i):
+        try:
+            try: rate = int(self.rating.value)
+            except: rate = 5
+            rate = max(1, min(5, rate))
+            num = nxt(VOUCH_FILE)
+            e = make_vouch_embed(num, i.user.mention, self.produk.value, rate, self.ulasan.value, "Rafii", f"#MIPI-{num}")
+            ch = bot.get_channel(VOUCH_CHANNEL_ID)
+            if ch is None:
+                try: ch = await bot.fetch_channel(VOUCH_CHANNEL_ID)
+                except: ch = None
+            if ch:
+                await ch.send(embed=e)
+                await i.response.send_message(f"✅ Makasih! Vouch lu udah ke-post di <#{VOUCH_CHANNEL_ID}>! +50 Coins!", ephemeral=True)
+                add_coins(i.user.id, 50)
+            else:
+                await i.response.send_message("Channel vouch gak ketemu!", ephemeral=True)
+        except Exception as e: log_error("VOUCH_SIMPLE", e)
 async def create_ticket_new(i, jenis, jumlah, catatan):
     try:
         if is_blacklisted(i.user.id): return await i.response.send_message("Kamu di blacklist!", ephemeral=True)
@@ -798,6 +824,8 @@ class MegaPanelView(discord.ui.View):
     async def b_minsaldo(self, i, b): await i.response.send_modal(RemoveSaldoModal())
     @discord.ui.button(label="💰 Panel Saldo", style=discord.ButtonStyle.primary, emoji="💰", custom_id="mega_panel_saldo")
     async def b_panelsaldo(self, i, b): await i.response.send_message(embed=discord.Embed(title="💰 PANEL SALDO - MIPI STORE", description="Kelola saldo member di sini!\n\n➕ Tambah Saldo = buat topup / bonus\n➖ Kurangi Saldo = buat potong pas belanja\n🔍 Cek Saldo = liat saldo member", color=GOLD), view=SaldoView(), ephemeral=True)
+    @discord.ui.button(label="⭐ Panel Vouch", style=discord.ButtonStyle.primary, emoji="⭐", custom_id="mega_panel_vouch")
+    async def b_panelvouch(self, i, b): await i.response.send_message(embed=discord.Embed(title="⭐ PANEL VOUCH", description="Kirim panel vouch ke channel ini!", color=GOLD), view=VouchPanelView(), ephemeral=True)
     @discord.ui.button(label="NEXT HALAMAN 2 >>", style=discord.ButtonStyle.success, emoji="➡️", custom_id="mega_next")
     async def bnext(self, i, b): await i.response.edit_message(embed=make_mega_panel_embed(), view=MegaPanelView2())
 class MegaPanelView2(discord.ui.View):
@@ -1050,6 +1078,12 @@ async def panelsaldo_prefix(ctx):
         if not is_admin_ctx(ctx): return await ctx.send("Admin only!")
         await ctx.send(embed=discord.Embed(title="💰 PANEL SALDO - MIPI STORE", description="Kelola saldo member di sini!\n\n➕ Tambah Saldo = buat topup / bonus\n➖ Kurangi Saldo = buat potong pas belanja\n🔍 Cek Saldo = liat saldo member", color=GOLD), view=SaldoView())
     except Exception as e: log_error("PANELSALDO", e)
+@bot.command(name="panelvouch")
+async def panelvouch_prefix(ctx):
+    try:
+        if not is_admin_ctx(ctx): return await ctx.send("Admin only!")
+        await ctx.send(embed=discord.Embed(title="⭐ KASIH VOUCH - MIPI STORE", description="Udah order di MIPI STORE?\nKasih bintang + ulasan lu di sini!\n\nCaranya gampang:\n1. Klik tombol **⭐ Kasih Vouch** di bawah\n2. Isi produk, bintang 1-5, sama ulasan lu\n3. Langsung ke-post otomatis!", color=GOLD), view=VouchPanelView())
+    except Exception as e: log_error("PANELVOUCH", e)
 @bot.command(name="kirimstatus")
 async def kirimstatus_prefix(ctx):
     try:
@@ -1381,7 +1415,7 @@ async def before_topsultan_loop():
 async def on_ready():
     global music_vc
     try:
-        bot.add_view(TicketView()); bot.add_view(TicketControlView()); bot.add_view(MegaPanelView()); bot.add_view(MegaPanelView2()); bot.add_view(WelcomeView()); bot.add_view(PricelistFallbackView()); bot.add_view(PayView()); bot.add_view(ShopOpenCloseView()); bot.add_view(SaldoView())
+        bot.add_view(TicketView()); bot.add_view(TicketControlView()); bot.add_view(MegaPanelView()); bot.add_view(MegaPanelView2()); bot.add_view(WelcomeView()); bot.add_view(PricelistFallbackView()); bot.add_view(PayView()); bot.add_view(ShopOpenCloseView()); bot.add_view(SaldoView()); bot.add_view(VouchPanelView())
         await bot.tree.sync(); print(f"Bot online sebagai {bot.user}")
         if not auto_topsultan_loop.is_running(): auto_topsultan_loop.start()
         await asyncio.sleep(2)
